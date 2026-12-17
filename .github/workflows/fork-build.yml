@@ -1,0 +1,61 @@
+# UNTESTED draft: builds Amethyst on a GitHub-hosted Mac runner so a fork can make an IPA.
+# Save as .github/workflows/fork-build.yml
+name: Fork build
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install JDK 8
+        uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '8'
+
+      - name: Install build tools
+        timeout-minutes: 20
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+          HOMEBREW_NO_INSTALL_UPGRADE: 1
+          HOMEBREW_NO_ENV_HINTS: 1
+        run: |
+          # cmake is preinstalled on the runner image; only install what is missing
+          command -v cmake || brew install cmake
+          brew install ldid make
+          command -v cmake ldid gmake
+
+      - name: Build IPA
+        run: |
+          export PATH="$(brew --prefix)/bin:$PATH"
+
+          # actions/setup-java exposes the installed JDK 8 through these
+          # architecture-specific variables. Fall back to JAVA_HOME.
+          JAVA8_HOME="${JAVA_HOME_8_ARM64:-${JAVA_HOME_8_X64:-${JAVA_HOME:-}}}"
+          if [ -z "$JAVA8_HOME" ] || [ ! -x "$JAVA8_HOME/bin/javac" ]; then
+            echo "JDK 8 javac was not found."
+            echo "JAVA_HOME=$JAVA_HOME"
+            echo "JAVA_HOME_8_ARM64=$JAVA_HOME_8_ARM64"
+            echo "JAVA_HOME_8_X64=$JAVA_HOME_8_X64"
+            exit 1
+          fi
+
+          echo "Using JDK 8 at: $JAVA8_HOME"
+          "$JAVA8_HOME/bin/javac" -version
+          export SLIMMED=1
+          gmake -j$(sysctl -n hw.ncpu) dsym package PLATFORM=2 BOOTJDK="$JAVA8_HOME/bin"
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: amethyst-ipa
+          path: artifacts/org.angelauramc.amethyst-*-ios.ipa
